@@ -87,3 +87,21 @@ def test_load(two_tables_db, tmpdir):
         {"id": 1, "name": "Stacey"},
         {"id": 2, "name": "Tilda"},
     ]
+
+
+def test_round_trip_mixed_blob_and_text(tmp_path):
+    source = str(tmp_path / "source.db")
+    restored = str(tmp_path / "restored.db")
+    dump_dir = str(tmp_path / "dump")
+    db = sqlite_utils.Database(source)
+    db.execute("create table samples (value)")
+    values = [b"\x00\xff", b"", "b''", '{"$base64":""}', None, 3, 1.5]
+    with db.conn:
+        db.conn.executemany("insert into samples values (?)", [(v,) for v in values])
+
+    runner = CliRunner()
+    for args in (["dump", source, dump_dir, "--all"], ["load", restored, dump_dir]):
+        result = runner.invoke(cli.cli, args)
+        assert result.exit_code == 0, result.exception
+    rows = sqlite_utils.Database(restored)["samples"].rows
+    assert [row["value"] for row in rows] == values

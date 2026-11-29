@@ -101,6 +101,8 @@ It is an object with three keys: `name` is the name of the table, `columns` is a
 
 The second file, `table_name.ndjson`, contains newline-delimited JSON (aka [JSON Lines](https://jsonlines.org/)) for every row in the table. Each row is represented as a JSON array with items corresponding to each of the columns defined in the metadata.
 
+SQLite BLOBs are stored as JSON objects with a single `$base64` key. For example, the bytes `00 ff` are stored as `{"$base64":"AP8="}`. The loader restores these objects as BLOBs, including empty BLOBs. Text values remain JSON strings, even in a column that also contains BLOBs. Earlier dumps that stored bytes as Python string representations load those entries as text.
+
 That file for the `redirects_redirect.ndjson` table might look like this:
 
 ```
