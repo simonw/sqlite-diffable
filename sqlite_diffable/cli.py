@@ -1,9 +1,20 @@
+import base64
 import click
 import json
 import pathlib
 import sqlite_utils
 import sqlite3
 import sys
+
+
+def encode_blob(value):
+    return {"$base64": base64.b64encode(value).decode("ascii")}
+
+
+def decode_blob(value):
+    if value.keys() == {"$base64"}:
+        return base64.b64decode(value["$base64"], validate=True)
+    return value
 
 
 @click.group()
@@ -57,7 +68,7 @@ def dump(dbpath, output, tables, all, exclude):
         # Dump rows to filepath
         with filepath.open("w") as fp:
             for row in conn[table].rows:
-                fp.write(json.dumps(list(row.values()), default=repr) + "\n")
+                fp.write(json.dumps(list(row.values()), default=encode_blob) + "\n")
             fp.close()
         # Dump out metadata
         metapath.open("w").write(
@@ -109,7 +120,7 @@ def load(dbpath, directory, replace):
         # Now insert the rows
         ndjson = metadata.parent / metadata.stem.replace(".metadata", ".ndjson")
         rows = (
-            dict(zip(columns, json.loads(line)))
+            dict(zip(columns, json.loads(line, object_hook=decode_blob)))
             for line in ndjson.open()
             if line.strip()
         )
