@@ -1,9 +1,24 @@
 import click
+import hashlib
 import json
 import pathlib
 import sqlite_utils
 import sqlite3
 import sys
+
+
+_METADATA_SUFFIX = ".metadata.json"
+_FILENAME_ESCAPES = {
+    char: f"%{char:02X}" for char in (*b'%/\\<>:"|?*', *range(1, 32), 127)
+}
+
+
+def _dump_stem(name):
+    stem = name.translate(_FILENAME_ESCAPES)
+    if len((stem + _METADATA_SUFFIX).encode("utf-8")) > 255:
+        # A table name cannot contain NUL, so normal escaping never emits %00.
+        return "%00" + hashlib.sha256(name.encode("utf-8")).hexdigest()
+    return stem
 
 
 @click.group()
@@ -51,9 +66,9 @@ def dump(dbpath, output, tables, all, exclude):
     else:
         tables = set(tables) - set(exclude)
     for table in tables:
-        tablename = table.replace("/", "")
+        tablename = _dump_stem(table)
         filepath = output / "{}.ndjson".format(tablename)
-        metapath = output / "{}.metadata.json".format(tablename)
+        metapath = output / (tablename + _METADATA_SUFFIX)
         # Dump rows to filepath
         with filepath.open("w") as fp:
             for row in conn[table].rows:
@@ -92,7 +107,7 @@ def load(dbpath, directory, replace):
     """
     db = sqlite_utils.Database(dbpath)
     directory = pathlib.Path(directory)
-    metadatas = directory.glob("*.metadata.json")
+    metadatas = directory.glob("*" + _METADATA_SUFFIX)
     for metadata in metadatas:
         info = json.loads(metadata.read_text())
         columns = info["columns"]
@@ -107,7 +122,9 @@ def load(dbpath, directory, replace):
                 msg += "\n\nUse the --replace option to over-write existing tables"
             raise click.ClickException(msg)
         # Now insert the rows
-        ndjson = metadata.parent / metadata.stem.replace(".metadata", ".ndjson")
+        ndjson = metadata.with_name(
+            metadata.name.removesuffix(_METADATA_SUFFIX) + ".ndjson"
+        )
         rows = (
             dict(zip(columns, json.loads(line)))
             for line in ndjson.open()

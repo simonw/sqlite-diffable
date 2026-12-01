@@ -81,6 +81,20 @@ Output:
 
 ## Storage format
 
+Dump filenames normally use the table name as their stem. A literal `%`, path
+separators, and characters such as `:` and `?` are percent-escaped, so `foo/bar`,
+`foobar`, and `foo%2Fbar` have distinct stems: `foo%2Fbar`, `foobar`, and
+`foo%252Fbar`. If the escaped metadata filename would exceed 255 UTF-8 bytes,
+the stem is `%00` followed by a SHA-256 hash of the table name. The same table
+gets the same filenames whether it is dumped alone or with other tables.
+
+Loading uses the table name stored in the metadata and still reads older dump
+pairs. If an existing dump used the old filenames for affected names, regenerate
+it in a fresh directory or review and remove the old pairs before continuing to
+dump into the same directory. Dumping does not delete the old files. If two
+names already collided in an older dump, regenerate from the source database:
+the overwritten table cannot be recovered from the dump.
+
 Each table is represented as two files. The first, `table_name.metadata.json`, contains metadata describing the structure of the table. For a table called `redirects_redirect` that file might look like this:
 
 ```json
