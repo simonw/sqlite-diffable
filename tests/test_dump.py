@@ -2,6 +2,8 @@ from click.testing import CliRunner
 from sqlite_diffable import cli
 import sqlite_utils
 import json
+import sqlite3
+import pytest
 
 
 def test_dump(one_table_db, tmpdir):
@@ -87,3 +89,57 @@ def test_load(two_tables_db, tmpdir):
         {"id": 1, "name": "Stacey"},
         {"id": 2, "name": "Tilda"},
     ]
+
+
+@pytest.mark.skipif(
+    sqlite3.sqlite_version_info < (3, 31, 0), reason="Needs generated columns"
+)
+@pytest.mark.parametrize("storage", ("VIRTUAL", "STORED"))
+@pytest.mark.parametrize("position", ("first", "middle", "last"))
+def test_generated_columns(storage, position, tmpdir):
+    dbpath = str(tmpdir / "generated.db")
+    generated = "label TEXT GENERATED ALWAYS AS (name || '!') " + storage
+    columns = ["id INTEGER PRIMARY KEY", "name TEXT", "note TEXT"]
+    columns.insert({"first": 0, "middle": 1, "last": len(columns)}[position], generated)
+    with sqlite3.connect(dbpath) as db:
+        db.execute("CREATE TABLE generated (" + ", ".join(columns) + ")")
+        db.executemany(
+            "INSERT INTO generated (id, name, note) VALUES (?, ?, ?)",
+            [(1, "Ada", None), (2, "Grace", "note")],
+        )
+        schema = db.execute(
+            "SELECT sql FROM sqlite_master WHERE name = ?", ("generated",)
+        ).fetchone()[0]
+    output = tmpdir / "out"
+    runner = CliRunner()
+    dumped = runner.invoke(cli.cli, ["dump", dbpath, str(output), "generated"])
+    assert dumped.exit_code == 0, dumped.output
+    metadata = json.loads((output / "generated.metadata.json").read_text("utf-8"))
+    assert metadata["columns"] == ["id", "name", "note"]
+    assert metadata["schema"] == schema
+    assert [json.loads(line) for line in (output / "generated.ndjson").open()] == [
+        [1, "Ada", None],
+        [2, "Grace", "note"],
+    ]
+    objects = runner.invoke(
+        cli.cli, ["objects", str(output / "generated.ndjson"), "--array"]
+    )
+    assert objects.exit_code == 0, objects.output
+    assert json.loads(objects.output) == [
+        {"id": 1, "name": "Ada", "note": None},
+        {"id": 2, "name": "Grace", "note": "note"},
+    ]
+    restored = str(tmpdir / "restored.db")
+    loaded = runner.invoke(cli.cli, ["load", restored, str(output)])
+    assert loaded.exit_code == 0, loaded.output
+    with sqlite3.connect(restored) as db:
+        assert db.execute(
+            "SELECT id, name, note, label FROM generated ORDER BY id"
+        ).fetchall() == [
+            (1, "Ada", None, "Ada!"),
+            (2, "Grace", "note", "Grace!"),
+        ]
+        db.execute("UPDATE generated SET name = 'New' WHERE id = 1")
+        assert db.execute("SELECT label FROM generated WHERE id = 1").fetchone() == (
+            "New!",
+        )
