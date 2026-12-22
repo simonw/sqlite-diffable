@@ -54,17 +54,21 @@ def dump(dbpath, output, tables, all, exclude):
         tablename = table.replace("/", "")
         filepath = output / "{}.ndjson".format(tablename)
         metapath = output / "{}.metadata.json".format(tablename)
+        # SELECT * includes generated columns, but Table.columns does not.
+        columns = [c.name for c in conn[table].columns]
         # Dump rows to filepath
         with filepath.open("w") as fp:
             for row in conn[table].rows:
-                fp.write(json.dumps(list(row.values()), default=repr) + "\n")
+                fp.write(
+                    json.dumps([row[column] for column in columns], default=repr) + "\n"
+                )
             fp.close()
         # Dump out metadata
         metapath.open("w").write(
             json.dumps(
                 {
                     "name": table,
-                    "columns": [c.name for c in conn[table].columns],
+                    "columns": columns,
                     "schema": conn[table].schema,
                 },
                 indent=4,
